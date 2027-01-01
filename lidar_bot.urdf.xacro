@@ -1,0 +1,279 @@
+<?xml version="1.0"?>
+<!--
+  lidar_bot — okrągły robot mapujący (ESP32 + micro-ROS, RPLIDAR C1, 2x SJ01 z enkoderami)
+
+  Układ osi (REP-103): X = przód, Y = lewo, Z = góra.
+  W Onshape przodem robota jest oś +Y (koła leżą na osi X), dlatego siatki STL
+  są obrócone o -90° wokół Z. Chcesz inny przód -> zmień cad_yaw.
+
+  Ramki:
+    base_footprint  - na podłodze, pod środkiem robota
+    base_link       - środek osi kół
+    left/right_wheel_link, front/rear_caster_link, lidar_link (płaszczyzna skanu)
+-->
+<robot name="lidar_bot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ================= PARAMETRY (metry, kilogramy) ================= -->
+
+  <!-- Koła TT 65x26 mm na wałkach SJ01 -->
+  <xacro:property name="wheel_radius"     value="0.0325"/>
+  <xacro:property name="wheel_width"      value="0.026"/>
+  <xacro:property name="wheel_separation" value="0.159"/>  <!-- środek-środek kół: ZMIERZ na prawdziwym robocie -->
+  <xacro:property name="wheel_mass"       value="0.03"/>
+
+  <!-- Korpus = 3 piętra + silniki + 2x18650 + elektronika -->
+  <xacro:property name="base_mass"   value="0.55"/>   <!-- ZWAŻ robota bez lidaru i kół -->
+  <xacro:property name="base_radius" value="0.100"/>  <!-- podstawa Ø200 -->
+  <xacro:property name="base_com_z"  value="0.055"/>  <!-- szacowany środek masy nad podłogą -->
+
+  <!-- Geometria z CAD (z = 0 w Onshape to podłoga) -->
+  <xacro:property name="cad_axle_z"  value="0.0325"/> <!-- oś silników TT w CAD -->
+  <xacro:property name="cad_plate_z" value="0.045"/>  <!-- spód płyty podstawy -->
+  <xacro:property name="cad_top_z"   value="0.120"/>  <!-- góra najwyższego piętra -->
+  <xacro:property name="cad_yaw"     value="${-pi/2}"/>
+
+  <!-- Kółka podporowe (przód/tył), mocowanie 36 mm nad podłogą -->
+  <xacro:property name="caster_x"       value="0.075"/>
+  <xacro:property name="caster_radius"  value="0.010"/>
+  <xacro:property name="caster_mount_z" value="0.036"/>
+  <xacro:property name="caster_mass"    value="0.01"/>
+
+  <!-- RPLIDAR C1: 55.6 x 55.6 x 41.3 mm, 110 g -->
+  <xacro:property name="lidar_size"   value="0.0556"/>
+  <xacro:property name="lidar_height" value="0.0413"/>
+  <xacro:property name="lidar_scan_z" value="0.030"/>  <!-- wysokość wiązki nad spodem lidaru: SPRAWDŹ w rysunku -->
+  <xacro:property name="lidar_mass"   value="0.11"/>
+
+  <xacro:property name="mesh_dir" value="package://lidar_bot_description/meshes"/>
+
+  <!-- ================= KOLORY ================= -->
+  <material name="frame_dark"><color rgba="0.20 0.22 0.25 1"/></material>
+  <material name="frame_mid"> <color rgba="0.85 0.45 0.10 1"/></material>
+  <material name="frame_top"> <color rgba="0.90 0.90 0.90 1"/></material>
+  <material name="tire">      <color rgba="0.05 0.05 0.05 1"/></material>
+  <material name="marker">    <color rgba="1.00 1.00 1.00 1"/></material>
+  <material name="metal">     <color rgba="0.60 0.60 0.65 1"/></material>
+  <material name="lidar">     <color rgba="0.10 0.10 0.10 1"/></material>
+
+  <!-- ================= MAKRA BEZWŁADNOŚCI ================= -->
+  <!-- walec o osi Z (origin pozwala go obrócić) -->
+  <xacro:macro name="cylinder_inertia" params="m r h *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${m}"/>
+      <inertia ixx="${m*(3*r*r + h*h)/12}" ixy="0" ixz="0"
+               iyy="${m*(3*r*r + h*h)/12}" iyz="0"
+               izz="${m*r*r/2}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="box_inertia" params="m x y z *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${m}"/>
+      <inertia ixx="${m*(y*y + z*z)/12}" ixy="0" ixz="0"
+               iyy="${m*(x*x + z*z)/12}" iyz="0"
+               izz="${m*(x*x + y*y)/12}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="sphere_inertia" params="m r">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia ixx="${2*m*r*r/5}" ixy="0" ixz="0"
+               iyy="${2*m*r*r/5}" iyz="0"
+               izz="${2*m*r*r/5}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- ================= KORPUS ================= -->
+  <link name="base_footprint"/>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${wheel_radius}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- jedno piętro ramy z Onshape (STL w mm -> skala 0.001) -->
+  <xacro:macro name="frame_part" params="file mat">
+    <visual>
+      <origin xyz="0 0 ${-cad_axle_z}" rpy="0 0 ${cad_yaw}"/>
+      <geometry>
+        <mesh filename="${mesh_dir}/${file}" scale="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="${mat}"/>
+    </visual>
+  </xacro:macro>
+
+  <link name="base_link">
+    <xacro:frame_part file="lidar_bot_base.stl"   mat="frame_dark"/>
+    <xacro:frame_part file="lidar_bot_middle.stl" mat="frame_mid"/>
+    <xacro:frame_part file="lidar_bot_top.stl"    mat="frame_top"/>
+
+    <!-- kolizja: prosty walec od spodu płyty do góry ramy (szybciej niż siatka) -->
+    <collision>
+      <origin xyz="0 0 ${(cad_plate_z + cad_top_z)/2 - cad_axle_z}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${base_radius}" length="${cad_top_z - cad_plate_z}"/>
+      </geometry>
+    </collision>
+
+    <xacro:cylinder_inertia m="${base_mass}" r="${base_radius*0.9}" h="0.10">
+      <origin xyz="0 0 ${base_com_z - cad_axle_z}" rpy="0 0 0"/>
+    </xacro:cylinder_inertia>
+  </link>
+
+  <!-- ================= KOŁA NAPĘDOWE ================= -->
+  <!-- y_sign: +1 = lewe, -1 = prawe. Oś obrotu +Y: dodatnia prędkość = jazda do przodu -->
+  <xacro:macro name="wheel" params="side y_sign">
+    <link name="${side}_wheel_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+        <material name="tire"/>
+      </visual>
+      <!-- biały pasek na zewnętrznej stronie, żeby widzieć obrót w RViz -->
+      <visual>
+        <origin xyz="0 ${y_sign*wheel_width/2} 0" rpy="0 0 0"/>
+        <geometry><box size="${wheel_radius*1.6} 0.002 0.006"/></geometry>
+        <material name="marker"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+      </collision>
+      <xacro:cylinder_inertia m="${wheel_mass}" r="${wheel_radius}" h="${wheel_width}">
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+      </xacro:cylinder_inertia>
+    </link>
+
+    <joint name="${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${side}_wheel_link"/>
+      <origin xyz="0 ${y_sign*wheel_separation/2} 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+
+    <!-- tarcie opony (Gazebo) -->
+    <gazebo reference="${side}_wheel_link">
+      <mu1>1.0</mu1>
+      <mu2>1.0</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:wheel side="left"  y_sign="1"/>
+  <xacro:wheel side="right" y_sign="-1"/>
+
+  <!-- ================= KÓŁKA PODPOROWE ================= -->
+  <!-- w symulacji: kulka bez tarcia, dotyka podłogi -->
+  <xacro:macro name="caster" params="name x">
+    <xacro:property name="housing_h"
+      value="${(caster_mount_z - cad_axle_z) - (caster_radius - wheel_radius)}"/>
+
+    <link name="${name}_caster_link">
+      <visual>
+        <geometry><sphere radius="${caster_radius}"/></geometry>
+        <material name="metal"/>
+      </visual>
+      <visual>
+        <origin xyz="0 0 ${housing_h/2}" rpy="0 0 0"/>
+        <geometry><cylinder radius="${caster_radius*0.8}" length="${housing_h}"/></geometry>
+        <material name="metal"/>
+      </visual>
+      <collision>
+        <geometry><sphere radius="${caster_radius}"/></geometry>
+      </collision>
+      <xacro:sphere_inertia m="${caster_mass}" r="${caster_radius}"/>
+    </link>
+
+    <joint name="${name}_caster_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}_caster_link"/>
+      <origin xyz="${x} 0 ${caster_radius - wheel_radius}" rpy="0 0 0"/>
+    </joint>
+
+    <gazebo reference="${name}_caster_link">
+      <mu1>0.0</mu1>
+      <mu2>0.0</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:caster name="front" x="${caster_x}"/>
+  <xacro:caster name="rear"  x="${-caster_x}"/>
+
+  <!-- ================= LIDAR (RPLIDAR C1) ================= -->
+  <!-- lidar_link leży na wysokości wiązki - tę ramkę poda potem czujnik w Gazebo i sllidar_ros2 -->
+  <link name="lidar_link">
+    <visual>
+      <origin xyz="0 0 ${lidar_height/2 - lidar_scan_z}" rpy="0 0 0"/>
+      <geometry><box size="${lidar_size} ${lidar_size} ${lidar_height}"/></geometry>
+      <material name="lidar"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${lidar_height/2 - lidar_scan_z}" rpy="0 0 0"/>
+      <geometry><box size="${lidar_size} ${lidar_size} ${lidar_height}"/></geometry>
+    </collision>
+    <xacro:box_inertia m="${lidar_mass}" x="${lidar_size}" y="${lidar_size}" z="${lidar_height}">
+      <origin xyz="0 0 ${lidar_height/2 - lidar_scan_z}" rpy="0 0 0"/>
+    </xacro:box_inertia>
+  </link>
+
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0 0 ${cad_top_z - cad_axle_z + lidar_scan_z}" rpy="0 0 ${pi}"/>
+  </joint>
+
+  <!-- ================= NAPĘD (Gazebo) ================= -->
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <wheel_separation>${wheel_separation}</wheel_separation>
+      <wheel_radius>${wheel_radius}</wheel_radius>
+      <topic>/cmd_vel</topic>
+      <odom_topic>/odom</odom_topic>
+      <tf_topic>/tf</tf_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_footprint</child_frame_id>
+    </plugin>
+  </gazebo>
+
+  <!-- ================= KĄTY PRZEGUBÓW (Gazebo) ================= -->
+  <gazebo>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>/joint_states</topic>
+    </plugin>
+  </gazebo>
+
+  <!-- ================= LIDAR (Gazebo) ================= -->
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <topic>/scan</topic>
+      <gz_frame_id>lidar_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <lidar>
+        <scan>
+          <horizontal>
+            <samples>500</samples>
+            <min_angle>${-pi}</min_angle>
+            <max_angle>${pi}</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.05</min>
+          <max>12.0</max>
+          <resolution>0.015</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.01</stddev>
+        </noise>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+</robot>
