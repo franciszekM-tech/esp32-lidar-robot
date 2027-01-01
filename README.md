@@ -100,3 +100,9 @@ ROS 2 topics used by the ESP32 node (`esp32_robot`):
 The launch file also accepts `slam:=false`, `nav:=false` and `teleop:=false`.
 
 The STL meshes of the chassis are not in this repository. Add your own files in `lidar_bot_description/meshes`, or remove the mesh visuals from the xacro.
+
+## Demo
+
+I set a goal on the live map in RViz, Nav2 plans the path, and the robot drives there on its own.
+
+A demo video is included in [`lidarbot_demo.mp4`](lidarbot_demo.mp4).
